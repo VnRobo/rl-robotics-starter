@@ -1,6 +1,6 @@
 """Unitree G1 humanoid locomotion environment."""
 
-import os
+from envs.menagerie import scene
 import numpy as np
 from envs.base_env import BaseLocomotionEnv
 
@@ -28,12 +28,6 @@ G1_DEFAULT_POSE = np.array([
 ])
 # fmt: on
 
-MENAGERIE_URL = (
-    "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie"
-    "/main/unitree_g1/g1.xml"
-)
-
-
 class G1Env(BaseLocomotionEnv):
     """Unitree G1 humanoid — forward walking task.
 
@@ -45,7 +39,7 @@ class G1Env(BaseLocomotionEnv):
     """
 
     def __init__(self, **kwargs):
-        self._model_path = self._download_model()
+        self._model_path = scene("g1")
         super().__init__(**kwargs)
 
     def _get_model_path(self) -> str:
@@ -75,18 +69,6 @@ class G1Env(BaseLocomotionEnv):
         upright_reward = rot[2, 2]  # z-axis alignment → 1 when upright
 
         # Energy penalty
-        energy_penalty = -0.001 * np.sum(self._data.ctrl ** 2)
+        energy_penalty = -0.001 * np.sum(self._data.actuator_force ** 2)
 
         return vel_reward + 0.5 * upright_reward + energy_penalty + 1.0
-
-    @staticmethod
-    def _download_model() -> str:
-        cache_dir = os.path.expanduser("~/.cache/vnrobo_rl/g1")
-        model_path = os.path.join(cache_dir, "g1.xml")
-        if not os.path.exists(model_path):
-            import urllib.request
-            os.makedirs(cache_dir, exist_ok=True)
-            print("Downloading G1 MJCF from MuJoCo Menagerie...")
-            urllib.request.urlretrieve(MENAGERIE_URL, model_path)
-            print(f"Saved to {model_path}")
-        return model_path

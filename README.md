@@ -1,63 +1,72 @@
-# rl-robotics-starter
+# VnRobo RL starter
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.8%2B-blue)](https://python.org)
+Run **Go2, G1 and H1** simulations with MuJoCo and Stable-Baselines3. The local exercises need no robot, Fleet account or GPU. These are simulation baselines. A short run checks the training pipeline and does not produce a walking policy ready for hardware.
 
-RL training baselines for legged robots — **Go2**, **G1**, **H1** — using MuJoCo + Stable-Baselines3. No GPU required to get started.
+## First run on Linux
 
-```bash
-pip install -r requirements.txt
-python scripts/train.py --robot go2 --timesteps 1_000_000
-```
-
-Models download automatically from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) on first run.
-
-## Supported Robots
-
-| Robot | Type | DOF | Task | Status |
-|-------|------|-----|------|--------|
-| [Unitree Go2](https://www.unitree.com/go2/) | Quadruped | 12 | Forward locomotion | ✅ |
-| [Unitree G1](https://www.unitree.com/g1/) | Humanoid | 13+ | Walking | ✅ |
-| [Unitree H1](https://www.unitree.com/h1/) | Humanoid | 11 | Walking | ✅ |
-| VNR-WH1 (VnRobo) | Wheeled Humanoid | 18 | Loco-manipulation | 🔜 |
-
-## Install
+Use Python 3.10 or 3.11 in a clean environment. Install CPU PyTorch first to avoid downloading GPU libraries on a CPU machine.
 
 ```bash
 git clone https://github.com/VnRobo/rl-robotics-starter
 cd rl-robotics-starter
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -r requirements.txt
+python examples/quickstart.py
 ```
+
+Expect three steps per robot and `All environments OK.` The first run downloads about 62 MB of scenes and meshes from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/526cc497b73413ecd990200b926be9357c6e6b26). Each file is checked against [SHA-256 digests](envs/menagerie.json) under `~/.cache/vnrobo_rl`. Rerun after an interrupted download. The models retain their upstream licenses.
+
+| Robot | Policy actions | Observation size | Control |
+| --- | ---: | ---: | --- |
+| Go2 | 12 | 36 | Motor torque via PD |
+| G1 | 13 | 38 | Position targets |
+| H1 | 11 | 34 | Motor torque via PD |
+
+Actions follow the named joint list in each environment. Other actuators hold their initial targets. The default policy rate is 50 Hz. Retrain old checkpoints because joint mapping, floor contact and timing changed.
 
 ## Train
 
 ```bash
-# Unitree Go2 — PPO (default, no GPU needed)
+# Short CPU run. PPO collects a full rollout before each update.
+python scripts/train.py --robot go2 --n-envs 1 --timesteps 2048
+# Longer training examples
 python scripts/train.py --robot go2 --timesteps 1_000_000
-
-# Unitree G1 — SAC, 8 parallel envs
 python scripts/train.py --robot g1 --algo sac --n-envs 8 --timesteps 2_000_000
-
-# With real-time monitoring on VnRobo dashboard
-python scripts/train.py --robot go2 --monitor --vnrobo-key YOUR_KEY
 ```
 
-## Visualize Trained Policy
+On a machine with a graphical display, inspect the saved policy with `python scripts/enjoy.py --robot go2 --model checkpoints/go2_ppo_final`.
+
+## Optional Fleet monitoring
+
+[Try Fleet locally](https://github.com/VnRobo/vnrobo-agent/blob/main/TRIAL.md#python) in a separate directory, or [set up a dedicated simulation robot](https://app.vnrobo.com/en/onboarding/robot). A heartbeat updates that robot's online status and replaces its telemetry. Use one sender and keep real devices separate.
+
+Return to the starter directory with its virtual environment active. Run this Bash block with curl and sha256sum. Enter the numeric ID from the robot page and the Device Token from **Device access** at the hidden prompt. Keep tokens out of command arguments, code and logs.
 
 ```bash
-python scripts/enjoy.py --robot go2 --model checkpoints/go2_ppo_final
+(
+  set +x
+  set -e
+  unset VNROBO_ORG_ID VNROBO_ROBOT_ID VNROBO_DEVICE_TOKEN
+  file=vnrobo_agent-0.1.2-py3-none-any.whl
+  curl -fsS "https://app.vnrobo.com/downloads/$file" -o "$file"
+  printf '%s  %s\n' 9ece2286c500f144629ccb0f6949b297e2b3ae65d7c7bbe21af5a8177d459ca4 "$file" | sha256sum -c -
+  python -m pip install "./$file"
+  read -rp 'Numeric simulation robot ID: ' VNROBO_ROBOT_ID
+  [[ $VNROBO_ROBOT_ID =~ ^[1-9][0-9]{0,9}$ ]] && (( VNROBO_ROBOT_ID <= 2147483647 )) || exit 2
+  read -rsp 'Device token: ' VNROBO_DEVICE_TOKEN
+  printf '\n'
+  [[ -n $VNROBO_DEVICE_TOKEN ]] || exit 1
+  export VNROBO_ROBOT_ID VNROBO_DEVICE_TOKEN
+  python scripts/train.py --robot go2 --n-envs 1 --timesteps 2048 --monitor
+)
 ```
 
-## Monitor Training in Real-Time
+The first step and subsequent samples at least 60 seconds apart send the simulation name, timestep and mean episode reward when available. Short runs may send only one sample. The console prints confirmation only after the API acknowledges a heartbeat. If a receipt is missing, training continues. Check the last heartbeat on the [robot page](https://app.vnrobo.com/en/dashboard/robots) before retrying. Monitoring runs synchronously, so a slow connection can delay a step.
 
-Track your training robots on **[app.vnrobo.com](https://app.vnrobo.com)** — free for 3 robots:
-
-```bash
-export VNROBO_API_KEY=your-key
-python scripts/train.py --robot g1 --monitor
-```
-
-The dashboard shows episode reward, training step, and robot status updated every 10k steps.
+To run the regression tests, install pytest and run `python -m pytest`.
 
 ## Project Structure
 
@@ -101,18 +110,6 @@ class MyRobotEnv(BaseLocomotionEnv):
     def _compute_reward(self): return ...
 ```
 
-## Isaac Lab (GPU Training)
-
-For large-scale GPU training with Isaac Lab, see [`configs/isaac_lab/`](configs/isaac_lab/) — coming soon.
-
-## Contributing
-
-Issues and PRs welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
----
-
-**Monitor your training robots for free → [app.vnrobo.com](https://app.vnrobo.com)**
