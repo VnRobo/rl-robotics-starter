@@ -65,7 +65,7 @@ class BaseLocomotionEnv(gym.Env):
         import mujoco
 
         mujoco.mj_resetData(self._model, self._data)
-        self._data.qpos[:] = self._get_default_pose()
+        self._data.qpos[:] = self._home
         mujoco.mj_forward(self._model, self._data)
         self._step_count = 0
 
@@ -76,17 +76,19 @@ class BaseLocomotionEnv(gym.Env):
         self._ensure_mujoco()
         import mujoco
 
-        # Scale action to joint range
-        n = len(self._get_joint_names())
-        target = self._get_default_pose()[-n:] + action * 0.5
-
-        # PD control
-        current_pos = self._data.qpos[-n:]
-        current_vel = self._data.qvel[-n:]
-        torque = self._kp * (target - current_pos) - self._kd * current_vel
-        self._data.ctrl[:] = np.clip(torque, -self._model.actuator_forcerange[:, 0], self._model.actuator_forcerange[:, 1])
-
-        mujoco.mj_step(self._model, self._data)
+        # Policy order differs from MJCF order. Hold untrained joints at home.
+        targets = self._home[self._motor_qpos].copy()
+        targets[self._policy_motors] += np.asarray(action) * 0.5
+        low, high = self._model.actuator_ctrlrange.T
+        for _ in range(self._substeps):
+            # G1 uses built-in position servos. Go2 and H1 take motor torques.
+            control = targets.copy()
+            control[self._torque] = (
+                self._kp * (targets - self._data.qpos[self._motor_qpos])
+                - self._kd * self._data.qvel[self._motor_qvel]
+            )[self._torque]
+            self._data.ctrl[:] = np.clip(control, low, high)
+            mujoco.mj_step(self._model, self._data)
         self._step_count += 1
 
         obs = self._get_obs()
@@ -128,13 +130,27 @@ class BaseLocomotionEnv(gym.Env):
             self._model = mujoco.MjModel.from_xml_path(self._get_model_path())
             self._data = mujoco.MjData(self._model)
 
+            model = self._model
+            joint_ids = [model.joint(name).id for name in self._get_joint_names()]
+            motor_joints = model.actuator_trnid[:, 0]
+            self._policy_motors = [motor_joints.tolist().index(j) for j in joint_ids]
+            self._motor_qpos = model.jnt_qposadr[motor_joints]
+            self._motor_qvel = model.jnt_dofadr[motor_joints]
+            self._torque = model.actuator_biastype == mujoco.mjtBias.mjBIAS_NONE
+            self._qpos = model.jnt_qposadr[joint_ids]
+            self._qvel = model.jnt_dofadr[joint_ids]
+            self._home = (model.key_qpos[0] if model.nkey else model.qpos0).copy()
+            pose = self._get_default_pose()
+            self._home[:7] = pose[:7]
+            self._home[self._qpos] = pose[7:]
+            self._substeps = max(1, round(1 / (model.opt.timestep * self.control_freq)))
+
     def _get_obs(self) -> np.ndarray:
         import mujoco
-        n = len(self._get_joint_names())
-        joint_pos = self._data.qpos[-n:].copy()
-        joint_vel = self._data.qvel[-n:].copy()
+        joint_pos = self._data.qpos[self._qpos]
+        joint_vel = self._data.qvel[self._qvel]
 
-        # Base velocity in world frame → body frame
+        # Free joint linear velocity in world coordinates, angular in body coordinates
         base_quat = self._data.qpos[3:7]
         lin_vel = self._data.qvel[0:3].copy()
         ang_vel = self._data.qvel[3:6].copy()

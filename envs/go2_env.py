@@ -3,7 +3,7 @@
 MJCF model auto-downloaded from MuJoCo Menagerie on first run.
 """
 
-import os
+from envs.menagerie import scene
 import numpy as np
 from envs.base_env import BaseLocomotionEnv
 
@@ -26,12 +26,6 @@ GO2_DEFAULT_POSE = np.array([
 ])
 # fmt: on
 
-MENAGERIE_URL = (
-    "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie"
-    "/main/unitree_go2/go2.xml"
-)
-
-
 class Go2Env(BaseLocomotionEnv):
     """Unitree Go2 quadruped — forward locomotion task.
 
@@ -44,7 +38,7 @@ class Go2Env(BaseLocomotionEnv):
     """
 
     def __init__(self, **kwargs):
-        self._model_path = self._download_model()
+        self._model_path = scene("go2")
         super().__init__(**kwargs)
 
     def _get_model_path(self) -> str:
@@ -65,22 +59,10 @@ class Go2Env(BaseLocomotionEnv):
         vel_reward = 1.0 - abs(vx - self.command_vel[0])
 
         # Energy penalty
-        torque = self._data.ctrl.copy()
+        torque = self._data.actuator_force.copy()
         energy_penalty = -0.001 * np.sum(torque ** 2)
 
         # Alive bonus
         alive = 1.0
 
         return vel_reward + energy_penalty + alive
-
-    @staticmethod
-    def _download_model() -> str:
-        cache_dir = os.path.expanduser("~/.cache/vnrobo_rl/go2")
-        model_path = os.path.join(cache_dir, "go2.xml")
-        if not os.path.exists(model_path):
-            import urllib.request
-            os.makedirs(cache_dir, exist_ok=True)
-            print(f"Downloading Go2 MJCF from MuJoCo Menagerie...")
-            urllib.request.urlretrieve(MENAGERIE_URL, model_path)
-            print(f"Saved to {model_path}")
-        return model_path

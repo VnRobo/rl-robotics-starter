@@ -1,15 +1,15 @@
 """Unitree H1 humanoid locomotion environment."""
 
-import os
+from envs.menagerie import scene
 import numpy as np
 from envs.base_env import BaseLocomotionEnv
 
 H1_JOINT_NAMES = [
-    "left_hip_yaw_joint", "left_hip_roll_joint", "left_hip_pitch_joint",
-    "left_knee_joint", "left_ankle_joint",
-    "right_hip_yaw_joint", "right_hip_roll_joint", "right_hip_pitch_joint",
-    "right_knee_joint", "right_ankle_joint",
-    "torso_joint",
+    "left_hip_yaw", "left_hip_roll", "left_hip_pitch",
+    "left_knee", "left_ankle",
+    "right_hip_yaw", "right_hip_roll", "right_hip_pitch",
+    "right_knee", "right_ankle",
+    "torso",
 ]
 
 H1_DEFAULT_POSE = np.array([
@@ -20,17 +20,11 @@ H1_DEFAULT_POSE = np.array([
     0.0,
 ])
 
-MENAGERIE_URL = (
-    "https://raw.githubusercontent.com/google-deepmind/mujoco_menagerie"
-    "/main/unitree_h1/h1.xml"
-)
-
-
 class H1Env(BaseLocomotionEnv):
     """Unitree H1 humanoid — forward walking task."""
 
     def __init__(self, **kwargs):
-        self._model_path = self._download_model()
+        self._model_path = scene("h1")
         super().__init__(**kwargs)
 
     def _get_model_path(self) -> str:
@@ -53,17 +47,5 @@ class H1Env(BaseLocomotionEnv):
         rot = np.zeros(9)
         mujoco.mju_quat2Mat(rot, base_quat)
         upright = rot.reshape(3, 3)[2, 2]
-        energy = -0.001 * np.sum(self._data.ctrl ** 2)
+        energy = -0.001 * np.sum(self._data.actuator_force ** 2)
         return vel_reward + 0.5 * upright + energy + 1.0
-
-    @staticmethod
-    def _download_model() -> str:
-        cache_dir = os.path.expanduser("~/.cache/vnrobo_rl/h1")
-        model_path = os.path.join(cache_dir, "h1.xml")
-        if not os.path.exists(model_path):
-            import urllib.request
-            os.makedirs(cache_dir, exist_ok=True)
-            print("Downloading H1 MJCF from MuJoCo Menagerie...")
-            urllib.request.urlretrieve(MENAGERIE_URL, model_path)
-            print(f"Saved to {model_path}")
-        return model_path

@@ -21,8 +21,12 @@ def parse_args():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--save-dir", default="./checkpoints")
     p.add_argument("--monitor", action="store_true", help="Send metrics to VnRobo dashboard")
-    p.add_argument("--vnrobo-key", default=os.environ.get("VNROBO_API_KEY", ""))
-    return p.parse_args()
+    # Reject legacy invocations without echoing secrets in argparse errors.
+    p.add_argument("--vnrobo-key", help=argparse.SUPPRESS)
+    args = p.parse_args()
+    if args.vnrobo_key is not None:
+        p.error("API key monitoring was retired. Use Device access as described in the README.")
+    return args
 
 
 def make_env(robot: str, seed: int = 0):
@@ -42,30 +46,17 @@ def main():
     args = parse_args()
 
     try:
-        import stable_baselines3 as sb3
         from stable_baselines3 import PPO, SAC
         from stable_baselines3.common.env_util import make_vec_env
         from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
-        from stable_baselines3.common.monitor import Monitor
     except ImportError:
         print("Install dependencies: pip install stable-baselines3[extra] mujoco")
         sys.exit(1)
 
-    # VnRobo monitoring setup
     vnrobo_agent = None
     if args.monitor:
-        if not args.vnrobo_key:
-            print("Warning: --monitor requires VNROBO_API_KEY or --vnrobo-key")
-        else:
-            try:
-                from vnrobo_agent import VnRoboAgent
-                vnrobo_agent = VnRoboAgent(
-                    api_key=args.vnrobo_key,
-                    robot_id=f"{args.robot}-train",
-                )
-                print(f"VnRobo monitoring enabled for robot: {args.robot}-train")
-            except ImportError:
-                print("pip install vnrobo-agent to enable monitoring")
+        from scripts.vnrobo_callback import fleet_agent
+        vnrobo_agent = fleet_agent()
 
     # Create vectorized environments
     print(f"\nTraining {args.robot.upper()} with {args.algo.upper()}")
@@ -145,10 +136,6 @@ def main():
     print(f"\nTraining complete. Model saved to {final_path}")
 
     if vnrobo_agent:
-        vnrobo_agent.send_heartbeat(
-            status="idle",
-            metadata={"training": "complete", "robot": args.robot},
-        )
         vnrobo_agent.stop()
 
     vec_env.close()
